@@ -244,7 +244,7 @@ class BlockChain(object):
         with ThreadPoolExecutor() as executor:
             for url in node_list.Node_List:
                 if url != self.my_address:
-                    executor.submit(requests.post, "http://"+url+":8000/receive_transaction", json.dumps(transaction))
+                    executor.submit(requests.post, "http://"+url+":8000/receive_transaction", json.dumps(transaction), timeout=3)
 
     def get_pow_difficulty(self, blocks, current_pow_difficulty):
         ix = len(blocks) - 1
