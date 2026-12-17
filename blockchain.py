@@ -207,6 +207,10 @@ class BlockChain(object):
             "nonce":block_without_time["nonce"],
         }
         self.chain["blocks"].append(block)
+        # ブロックに入れた取引はプールから取り除く（次のブロックに同じ取引が入らないように）
+        for trans in transaction:
+            if trans in self.transaction_pool["transactions"]:
+                self.transaction_pool["transactions"].remove(trans)
 
 
     def account_calc(self,transactions):
