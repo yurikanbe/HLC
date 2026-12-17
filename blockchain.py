@@ -211,8 +211,7 @@ class BlockChain(object):
 
     def account_calc(self,transactions):
         accounts={}
-        transactions_copy = transactions.copy()
-        for transaction in transactions_copy:
+        for transaction in transactions:
             # sender側の計算（Blockchainの場合はスキップ）
             if transaction["sender"] != "Blockchain":
                 if transaction["sender"] not in accounts:
@@ -265,8 +264,7 @@ class BlockChain(object):
     def nft_calc(self, transactions):
         nft_holder = {}
         useless_nft_flg = False
-        transactions_copy = transactions.copy()
-        for transaction in transactions_copy:
+        for transaction in transactions:
             if transaction["amount"] == 0:
                 nft_hash = self.hash(transaction)
                 if transaction["nft_origin"] == "" and transaction["nft_data"] != "" and (nft_hash not in nft_holder):
@@ -274,7 +272,6 @@ class BlockChain(object):
                 elif nft_holder.get(transaction["nft_origin"]) == transaction["sender"] and transaction["nft_data"] == "":
                     nft_holder[transaction["nft_origin"]] = transaction["receiver"]
                 else:
-                    transaction.remove(transaction)
                     useless_nft_flg = True
 
         if useless_nft_flg:
