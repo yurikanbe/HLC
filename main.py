@@ -1954,7 +1954,13 @@ async def start_mining(
                     continue
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"トランザクションのフィルタリングに失敗しました: {str(e)}")
-        
+
+        # 検証に落ちた取引はプールから外す（ブロックには検証済みの取引だけを入れる）
+        for transaction in transactions:
+            if transaction not in valid_transactions and transaction not in all_block_transactions_copy:
+                if transaction in blockchain.transaction_pool["transactions"]:
+                    blockchain.transaction_pool["transactions"].remove(transaction)
+
         # トランザクションがなくてもマイニングは可能（報酬トランザクションだけのブロック）
         # ただし、トランザクションがない場合はメッセージを追加
         transaction_count = len(valid_transactions)
@@ -1970,7 +1976,7 @@ async def start_mining(
             print(f"[MINING] Current block count: {len(blockchain.chain.get('blocks', []))}")
             
             # ブロック作成（PoW計算）
-            blockchain.create_new_block(public_key_str)
+            blockchain.create_new_block(public_key_str, valid_transactions)
             
             print(f"[MINING] Block created successfully, new block count: {len(blockchain.chain.get('blocks', []))}")
             

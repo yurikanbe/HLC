@@ -156,7 +156,7 @@ class BlockChain(object):
             if transaction in self.transaction_pool["transactions"]:
                 self.transaction_pool["transactions"].remove(transaction)
     
-    def create_new_block(self, miner):
+    def create_new_block(self, miner, transactions=None):
         reward_transaction = {
             "time":datetime.now(timezone.utc).isoformat(),
             "sender":"Blockchain",
@@ -170,7 +170,11 @@ class BlockChain(object):
         if not hasattr(self, 'transaction_pool') or self.transaction_pool is None:
             self.transaction_pool = {"transactions": []}
         
-        transaction = self.transaction_pool.get("transactions", []).copy()
+        # 入れる取引が指定されればそのリストだけを、なければプール全体をブロックに入れる
+        if transactions is None:
+            transaction = self.transaction_pool.get("transactions", []).copy()
+        else:
+            transaction = list(transactions)
         transaction.append(reward_transaction)
         
         # ブロックチェーンが空の場合のエラーハンドリング
