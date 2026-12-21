@@ -1443,11 +1443,12 @@ async def mint_nft(
             "receiver": public_key_str,
             "amount": 0,  # NFTミントはamount=0
             "nft_data": json.dumps(nft_data),  # NFT情報を含む
+            "nft_origin": "",  # ミント取引は起点なので空（nft_calcがこのキーを参照する）
             "signature": "mint"  # ミント用の特別な署名
         }
-        
-        # トランザクションハッシュを計算
-        transaction_hash = hashlib.sha256(json.dumps(mint_transaction, sort_keys=True).encode('utf-8')).hexdigest()
+
+        # トランザクションハッシュを計算（nft_calcが使うblockchainのhashと計算方法を合わせる）
+        transaction_hash = blockchain.hash(mint_transaction)
         
         # トランザクションプールのサイズチェック（セキュリティ対策）
         pool_size = len(blockchain.transaction_pool.get("transactions", []))
