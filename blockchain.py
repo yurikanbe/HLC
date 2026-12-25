@@ -1,4 +1,4 @@
-from ecdsa import BadSignatureError, VerifyingKey, SECP256k1
+from ecdsa import BadSignatureError, SigningKey, VerifyingKey, SECP256k1
 import binascii
 import json
 import pickle
@@ -72,6 +72,19 @@ class BlockChain(object):
             return flg
         except BadSignatureError:
             return False
+
+    def sign_transaction(self, private_key, transaction):
+        # verify_transaction と同じ6項目を同じ順番で署名する
+        unsigned_transaction = {
+            "time": transaction["time"],
+            "sender": transaction["sender"],
+            "receiver": transaction["receiver"],
+            "amount": transaction["amount"],
+            "nft_data": transaction["nft_data"],
+            "nft_origin": transaction["nft_origin"]
+        }
+        signing_key = SigningKey.from_string(bytes.fromhex(private_key), curve=SECP256k1)
+        return signing_key.sign(json.dumps(unsigned_transaction).encode('utf-8')).hex()
 
     def hash(self, block):
         hash = hashlib.sha256(json.dumps(block).encode('utf-8')).hexdigest()

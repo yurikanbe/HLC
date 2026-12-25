@@ -33,6 +33,8 @@ class User(Base):
     
     user_id = Column(Integer, primary_key=True, autoincrement=True)
     wallet_address = Column(String(42), nullable=False, unique=True, index=True)
+    public_key = Column(String(128), nullable=True)  # SECP256k1公開鍵（hex）
+    private_key = Column(String(64), nullable=True)  # SECP256k1秘密鍵（hex、サーバーが預かる方式）
     username = Column(String(50), nullable=True, index=True)
     user_tag = Column(String(4), nullable=True, unique=True, index=True)  # 4桁の識別子（#0001-#9999）
     email = Column(String(100), nullable=True, index=True)

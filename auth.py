@@ -7,6 +7,8 @@ from passlib.context import CryptContext
 from jose import JWTError, jwt
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
+from ecdsa import SigningKey, SECP256k1
+import hashlib
 import secrets
 import random
 import smtplib
@@ -167,6 +169,14 @@ def generate_wallet_address() -> str:
     """仮想ウォレットアドレスを生成（デモ用）"""
     # 実際の実装では、ECDSA鍵ペアから生成
     return "0x" + secrets.token_hex(20)
+
+def generate_key_pair() -> tuple[str, str, str]:
+    """SECP256k1の鍵ペアを生成し、(秘密鍵, 公開鍵, ウォレットアドレス) を返す"""
+    signing_key = SigningKey.generate(curve=SECP256k1)
+    private_key = signing_key.to_string().hex()  # 64文字のhex
+    public_key = signing_key.get_verifying_key().to_string().hex()  # 128文字のhex
+    wallet_address = "0x" + hashlib.sha256(bytes.fromhex(public_key)).hexdigest()[-40:]
+    return private_key, public_key, wallet_address
 
 def create_access_token(data: dict, expires_delta: timedelta = None):
     """JWTトークンを作成"""

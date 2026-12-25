@@ -15,7 +15,7 @@ import os
 import uuid
 from database import init_db, get_db, seed_initial_data, NFT as NFTModel, Listing, User, ChatRoom, ChatMessage, Transaction as TransactionModel, Favorite, Follow, Notification
 from auth import (
-    get_password_hash, verify_password, generate_wallet_address,
+    get_password_hash, verify_password, generate_wallet_address, generate_key_pair,
     create_access_token, decode_access_token, validate_username, validate_password,
     validate_wallet_address, verify_admin_credentials, create_admin_token, verify_admin_token,
     generate_user_tag, generate_otp, send_otp_email
@@ -528,12 +528,12 @@ async def signup(request: SignupRequest, db: Session = Depends(get_db)):
             if existing_username:
                 raise HTTPException(status_code=400, detail="このユーザー名は既に使用されています")
         
-        # ウォレットアドレスを生成
-        wallet_address = generate_wallet_address()
+        # 鍵ペアを生成（ウォレットアドレスは公開鍵から作る）
+        private_key, public_key, wallet_address = generate_key_pair()
         
         # 既存のウォレットアドレスと重複しないように確認
         while db.query(User).filter(User.wallet_address == wallet_address).first():
-            wallet_address = generate_wallet_address()
+            private_key, public_key, wallet_address = generate_key_pair()
         
         # パスワードハッシュ化（全てのユーザーでパスワードを保存）
         password_hash = None
@@ -549,6 +549,8 @@ async def signup(request: SignupRequest, db: Session = Depends(get_db)):
         # ユーザーを作成
         user = User(
             wallet_address=wallet_address,
+            public_key=public_key,
+            private_key=private_key,
             username=request.username,
             user_tag=user_tag,
             email=request.email,
@@ -1307,8 +1309,8 @@ async def verify_nft_ownership(
         
         # 現在のユーザーが所有者か検証
         is_owner = False
-        if current_user and current_user.wallet_address:
-            is_owner = blockchain.verify_nft_ownership(nft.original_mint_hash, current_user.wallet_address)
+        if current_user and current_user.public_key:
+            is_owner = blockchain.verify_nft_ownership(nft.original_mint_hash, current_user.public_key)
         
         # 検証ステータスを決定
         verification_status = "verified" if blockchain_owner else "unverified"
@@ -1316,8 +1318,7 @@ async def verify_nft_ownership(
         # データベースの所有者とブロックチェーンの所有者を照合
         db_owner = db.query(User).filter(User.user_id == nft.owner_id).first()
         if db_owner and blockchain_owner:
-            # ウォレットアドレスを公開鍵形式に変換
-            db_owner_public_key = db_owner.wallet_address.replace("0x", "").ljust(128, "0")[:128]
+            db_owner_public_key = db_owner.public_key
             if db_owner_public_key != blockchain_owner:
                 verification_status = "mismatch"  # データベースとブロックチェーンが不一致
         
@@ -1402,13 +1403,8 @@ async def mint_nft(
         if nft_data_size > 10000:  # 10KB制限
             raise HTTPException(status_code=400, detail="NFTデータが大きすぎます。名前、説明、画像URLを短くしてください。")
         
-        # ウォレットアドレスを公開鍵として使用（0xプレフィックスを削除）
-        # 実際の実装では、ウォレットアドレスから公開鍵を取得する必要があります
-        # ここでは簡易的にウォレットアドレスを公開鍵として使用
-        wallet_address = current_user.wallet_address
-        # 0xプレフィックスを削除して、公開鍵形式に変換（64文字のhex文字列が必要）
-        # 簡易実装：ウォレットアドレスを拡張して公開鍵形式にする
-        public_key_str = wallet_address.replace("0x", "").ljust(128, "0")[:128]  # 128文字（64バイト）のhex文字列
+        # ミントする本人の公開鍵を使う
+        public_key_str = current_user.public_key
         
         # NFTミント用のトランザクションを作成
         # amount=0でNFT情報を含むトランザクション
@@ -1436,16 +1432,17 @@ async def mint_nft(
         if transaction_data_size > 5000:  # 5KB制限
             raise HTTPException(status_code=400, detail="トランザクションデータが大きすぎます。")
         
-        # ミント用トランザクション（Blockchainからユーザーへ、amount=0）
+        # ミント用トランザクション（本人が自分の公開鍵で署名する、amount=0）
         mint_transaction = {
             "time": time_now,
-            "sender": "Blockchain",  # ミントはBlockchainから発行
+            "sender": public_key_str,  # ミントする本人の公開鍵
             "receiver": public_key_str,
             "amount": 0,  # NFTミントはamount=0
             "nft_data": json.dumps(nft_data),  # NFT情報を含む
             "nft_origin": "",  # ミント取引は起点なので空（nft_calcがこのキーを参照する）
-            "signature": "mint"  # ミント用の特別な署名
+            "signature": ""  # 下で本人の秘密鍵で署名する
         }
+        mint_transaction["signature"] = blockchain.sign_transaction(current_user.private_key, mint_transaction)
 
         # トランザクションハッシュを計算（nft_calcが使うblockchainのhashと計算方法を合わせる）
         transaction_hash = blockchain.hash(mint_transaction)
@@ -1844,14 +1841,12 @@ async def get_wallet_balance(wallet_address: str, db: Session = Depends(get_db))
         blockchain.set_all_block_transactions()
         accounts = blockchain.account_calc(blockchain.all_block_transactions)
         
-        # ウォレットアドレスを公開鍵形式に変換（0xを削除して拡張）
-        public_key_str = wallet_address.replace("0x", "").ljust(128, "0")[:128]
-        
-        # ブロックチェーン上の残高を取得
-        blockchain_balance = accounts.get(public_key_str, 0)
-        
         # データベース上の残高も取得
         user = db.query(User).filter(User.wallet_address == wallet_address).first()
+        
+        # 残高は公開鍵で計算する
+        public_key_str = user.public_key if user and user.public_key else wallet_address.replace("0x", "").ljust(128, "0")[:128]
+        blockchain_balance = accounts.get(public_key_str, 0)
         db_balance = float(user.balance) if user and user.balance else 0.0
         
         # total_balance = 利用可能残高（DBのみ）。BCは同一報酬が記録されているので足すと二重計上になる
@@ -1879,7 +1874,7 @@ async def get_my_balance(
         # ブロックチェーンから残高を計算（参照用。マイニング報酬はBCにも記録されているので足すと二重計上になる）
         blockchain.set_all_block_transactions()
         accounts = blockchain.account_calc(blockchain.all_block_transactions)
-        public_key_str = current_user.wallet_address.replace("0x", "").ljust(128, "0")[:128]
+        public_key_str = current_user.public_key
         blockchain_balance = accounts.get(public_key_str, 0)
         
         return {
@@ -1920,8 +1915,8 @@ async def start_mining(
                 detail="自分のウォレットアドレスのみマイニングできます"
             )
         
-        # ウォレットアドレスを公開鍵形式に変換
-        public_key_str = request.wallet_address.replace("0x", "").ljust(128, "0")[:128]
+        # マイニングする本人の公開鍵を使う
+        public_key_str = current_user.public_key
         
         # ブロックチェーンの状態を更新
         try:
@@ -1945,7 +1940,9 @@ async def start_mining(
                         all_block_transactions_copy.append(transaction)
                         # 残高が負にならないかチェック
                         account_balances = blockchain.account_calc(all_block_transactions_copy)
-                        if account_balances and min(account_balances.values()) >= 0:
+                        # チェーンにないNFTの移転取引は入れない（verify_chainが全体でFalseになるため）
+                        nft_ok = blockchain.nft_calc(all_block_transactions_copy) is not False
+                        if account_balances and min(account_balances.values()) >= 0 and nft_ok:
                             valid_transactions.append(transaction)
                         else:
                             all_block_transactions_copy.remove(transaction)
@@ -2551,8 +2548,8 @@ async def create_purchase(
             seller.balance = float(seller.balance) + purchase_price
             
             # ブロックチェーン上にトランザクションを作成（所有権移転のみ、支払いはDBで処理済み）
-            buyer_public_key_str = current_user.wallet_address.replace("0x", "").ljust(128, "0")[:128]
-            seller_public_key_str = seller.wallet_address.replace("0x", "").ljust(128, "0")[:128]
+            buyer_public_key_str = current_user.public_key
+            seller_public_key_str = seller.public_key
             
             # 前のミントハッシュを取得（所有権移転の記録用）
             # original_mint_hashが存在する場合はそれを使用、なければblockchain_hashを使用
@@ -2564,16 +2561,11 @@ async def create_purchase(
                 "sender": seller_public_key_str,  # 前の所有者から
                 "receiver": buyer_public_key_str,  # 新しい所有者へ
                 "amount": 0,  # 支払いはDBで処理済みのため、金額0
-                "nft_data": json.dumps({
-                    "nft_id": nft_id,
-                    "action": "transfer",
-                    "name": nft.name,
-                    "image_url": nft.image_url,
-                    "price": purchase_price  # 記録用に価格を含める
-                }),
+                "nft_data": "",  # 移転取引は空にする（中身があると検証で落ちる）
                 "nft_origin": previous_mint_hash,  # 前のミントハッシュを記録
-                "signature": "transfer"  # 所有権移転を示す
+                "signature": ""  # 下で出品者の秘密鍵で署名する
             }
+            transfer_transaction["signature"] = blockchain.sign_transaction(seller.private_key, transfer_transaction)
             
             # トランザクションプールに追加（所有権移転のみ）
             transfer_added = blockchain.add_transaction_pool(transfer_transaction)
