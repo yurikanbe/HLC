@@ -69,6 +69,8 @@ blockchain.transaction_pool = blockchain.load_transaction_pool()
 blockchain.chain = blockchain.load_blockchain()
 blockchain.set_all_block_transactions()
 blockchain.get_my_address()
+# /api/blockchain/info 用の検証結果キャッシュ（チェーンの長さが変わったときだけ再検証する）
+_chain_valid_cache = {"block_count": None, "chain_valid": False}
 app=FastAPI()
 
 # データベース初期化（アプリ起動時）
@@ -1806,14 +1808,19 @@ async def get_blockchain_info():
         blocks = blockchain.chain.get("blocks", [])
         block_count = len(blocks) if blocks else 0
         
-        # チェーンの検証（エラーが発生する可能性があるためtry-exceptで囲む）
+        # チェーンの検証（長さが変わったときだけ検証し、結果をキャッシュする）
         chain_valid = False
         if blocks:
-            try:
-                chain_valid = blockchain.verify_chain(blockchain.chain)
-            except Exception as verify_error:
-                print(f"[BLOCKCHAIN INFO] Chain verification error: {verify_error}")
-                chain_valid = False
+            if _chain_valid_cache["block_count"] == block_count:
+                chain_valid = _chain_valid_cache["chain_valid"]
+            else:
+                try:
+                    chain_valid = blockchain.verify_chain(blockchain.chain)
+                except Exception as verify_error:
+                    print(f"[BLOCKCHAIN INFO] Chain verification error: {verify_error}")
+                    chain_valid = False
+                _chain_valid_cache["block_count"] = block_count
+                _chain_valid_cache["chain_valid"] = chain_valid
         
         return {
             "block_count": block_count,
