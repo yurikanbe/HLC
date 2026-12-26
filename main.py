@@ -2278,6 +2278,7 @@ async def send_chat_message(
             is_read=False
         )
         db.add(message)
+        db.flush()
         
         # ルームの更新日時を更新
         room.updated_at = datetime.utcnow()
@@ -2614,6 +2615,7 @@ async def create_purchase(
                 transaction_date=datetime.utcnow()
             )
             db.add(transaction)
+            db.flush()
             
             # NFTの所有権を更新（本物のNFTのように、前の所有者は所有権を持たない）
             nft.owner_id = current_user.user_id
@@ -2786,6 +2788,7 @@ async def create_transfer(
             transaction_date=datetime.utcnow()
         )
         db.add(transfer_record)
+        db.flush()
         
         # 受取人に通知を送信
         notification = Notification(
