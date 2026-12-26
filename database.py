@@ -186,6 +186,20 @@ class ChatMessage(Base):
     sender = relationship("User")
 
 
+class AccessToken(Base):
+    __tablename__ = "access_tokens"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    token = Column(String(100), nullable=False, unique=True, index=True)
+    nft_id = Column(Integer, ForeignKey("nfts.nft_id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    # リレーション
+    nft = relationship("NFT")
+    user = relationship("User")
+
+
 class Notification(Base):
     __tablename__ = "notifications"
     

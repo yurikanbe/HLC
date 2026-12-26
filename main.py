@@ -13,7 +13,8 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 import os
 import uuid
-from database import init_db, get_db, seed_initial_data, NFT as NFTModel, Listing, User, ChatRoom, ChatMessage, Transaction as TransactionModel, Favorite, Follow, Notification
+import secrets
+from database import init_db, get_db, seed_initial_data, NFT as NFTModel, Listing, User, ChatRoom, ChatMessage, Transaction as TransactionModel, Favorite, Follow, Notification, AccessToken
 from auth import (
     get_password_hash, verify_password, generate_wallet_address, generate_key_pair,
     create_access_token, decode_access_token, validate_username, validate_password,
@@ -2951,6 +2952,118 @@ async def get_purchases(
             })
         
         return results
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"エラーが発生しました: {str(e)}")
+
+# ========== 閲覧URL（アクセストークン）関連API ==========
+
+class AccessTokenRequest(BaseModel):
+    nft_id: int
+
+class AccessTokenResponse(BaseModel):
+    token: str
+    nft_id: int
+    user_id: int
+    created_at: str | None = None
+
+@app.post("/api/access-tokens", response_model=AccessTokenResponse)
+async def create_view_access_token(
+    request: AccessTokenRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """購入済みのNFTの閲覧URL用トークンを発行する"""
+    try:
+        nft = db.query(NFTModel).filter(NFTModel.nft_id == request.nft_id).first()
+        if not nft:
+            raise HTTPException(status_code=404, detail="NFTが見つかりません")
+
+        # 本人が購入したNFTだけ発行できる（ミント時の取引は buyer=seller なので除く）
+        purchase = db.query(TransactionModel).filter(
+            TransactionModel.nft_id == request.nft_id,
+            TransactionModel.buyer_id == current_user.user_id,
+            TransactionModel.buyer_id != TransactionModel.seller_id
+        ).first()
+        if not purchase:
+            raise HTTPException(status_code=403, detail="購入済みのNFTだけ閲覧URLを発行できます")
+
+        access_token = AccessToken(
+            token=secrets.token_urlsafe(32),
+            nft_id=request.nft_id,
+            user_id=current_user.user_id
+        )
+        db.add(access_token)
+        db.commit()
+        db.refresh(access_token)
+
+        return {
+            "token": access_token.token,
+            "nft_id": access_token.nft_id,
+            "user_id": access_token.user_id,
+            "created_at": access_token.created_at.isoformat() if access_token.created_at else None
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"エラーが発生しました: {str(e)}")
+
+@app.get("/api/access-tokens", response_model=List[AccessTokenResponse])
+async def get_access_tokens(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """自分が発行した閲覧URL用トークンの一覧を取得"""
+    try:
+        tokens = db.query(AccessToken).filter(
+            AccessToken.user_id == current_user.user_id
+        ).order_by(AccessToken.created_at.desc()).all()
+
+        return [
+            {
+                "token": t.token,
+                "nft_id": t.nft_id,
+                "user_id": t.user_id,
+                "created_at": t.created_at.isoformat() if t.created_at else None
+            }
+            for t in tokens
+        ]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"エラーが発生しました: {str(e)}")
+
+@app.get("/api/view/{token}")
+async def view_nft_by_token(
+    token: str,
+    db: Session = Depends(get_db)
+):
+    """閲覧URLのトークンを確認して作品情報を返す（ログイン不要）"""
+    try:
+        access_token = db.query(AccessToken).filter(AccessToken.token == token).first()
+        if not access_token:
+            raise HTTPException(status_code=404, detail="無効なトークンです")
+
+        nft = db.query(NFTModel).filter(NFTModel.nft_id == access_token.nft_id).first()
+        if not nft:
+            raise HTTPException(status_code=404, detail="NFTが見つかりません")
+
+        return {
+            "id": nft.nft_id,
+            "nft_id": nft.nft_id,
+            "name": nft.name,
+            "description": nft.description,
+            "image": nft.image_url,
+            "image_url": nft.image_url,
+            "creator": nft.creator.username if nft.creator else None,
+            "creator_id": nft.creator_id,
+            "owner": nft.owner.username if nft.owner else None,
+            "owner_id": nft.owner_id,
+            "category": nft.category,
+            "created_at": nft.created_at.isoformat() if nft.created_at else None,
+            "blockchain_hash": nft.blockchain_hash
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"エラーが発生しました: {str(e)}")
 
