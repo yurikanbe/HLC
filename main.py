@@ -64,6 +64,24 @@ class NFT(BaseModel):
     blockchain_hash: str | None = None  # ブロックチェーン上のトランザクションハッシュ
 
 
+class NFTUserInfo(BaseModel):
+    user_id: int
+    username: str
+    user_tag: str | None = None
+    profile_image_url: str | None = None
+    user_type: str | None = None
+
+
+# NFT詳細用のモデル（出品者・作成者・所有者の詳細と、自分との関係も返す）
+class NFTDetail(NFT):
+    seller: NFTUserInfo | None = None
+    creator_info: NFTUserInfo | None = None
+    owner_info: NFTUserInfo | None = None
+    is_creator: bool = False
+    is_owner: bool = False
+    is_my_nft: bool = False
+
+
 blockchain=blockchain.BlockChain()
 blockchain.transaction_pool = blockchain.load_transaction_pool()
 blockchain.chain = blockchain.load_blockchain()
@@ -1098,7 +1116,7 @@ async def get_nfts(
         raise HTTPException(status_code=500, detail=f"エラーが発生しました: {str(e)}")
 
 
-@app.get("/api/nfts/{nft_id}", response_model=NFT)
+@app.get("/api/nfts/{nft_id}", response_model=NFTDetail)
 async def get_nft(
     nft_id: int, 
     db: Session = Depends(get_db),
