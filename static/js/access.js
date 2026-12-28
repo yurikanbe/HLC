@@ -11,70 +11,129 @@
     return;
   }
 
-  function getSession() {
-    try {
-      return JSON.parse(localStorage.getItem("japanft_session") || "null");
-    } catch (error) {
-      console.error('セッションの読み込みエラー:', error);
-      return null;
-    }
+  // 認証トークンの取得
+  function getAuthToken() {
+    return localStorage.getItem("japanft_token");
   }
 
-  function getPurchases() {
+  // APIから購入履歴を取得
+  async function fetchPurchases() {
+    const token = getAuthToken();
+    if (!token) {
+      return null;
+    }
+
     try {
-      return JSON.parse(localStorage.getItem("nft_purchases") || "[]");
+      const response = await fetch("/api/purchases", {
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json"
+        }
+      });
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          localStorage.removeItem("japanft_token");
+          localStorage.removeItem("japanft_user");
+          return null;
+        }
+        return [];
+      }
+
+      return await response.json();
     } catch (error) {
-      console.error('購入履歴の読み込みエラー:', error);
+      console.error('購入履歴の取得エラー:', error);
       return [];
     }
   }
 
-  function getAccessMap() {
+  // 購入履歴からNFT情報を取得
+  async function getNFTDetails(nftId) {
     try {
-      return JSON.parse(localStorage.getItem("nft_access_tokens") || "{}");
+      const response = await fetch(`/api/nfts/${nftId}`);
+      if (!response.ok) {
+        return null;
+      }
+      return await response.json();
     } catch (error) {
-      console.error('アクセストークンマップの読み込みエラー:', error);
-      return {};
+      console.error(`NFT ${nftId} の取得エラー:`, error);
+      return null;
     }
   }
 
-  function setAccessMap(map) {
+  // サーバーで発行済みのトークンを nft_id -> token の形で取得
+  async function fetchAccessMap() {
+    const token = getAuthToken();
+    const map = {};
+    if (!token) {
+      return map;
+    }
+
     try {
-      localStorage.setItem("nft_access_tokens", JSON.stringify(map));
+      const response = await fetch("/api/access-tokens", {
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json"
+        }
+      });
+      if (!response.ok) {
+        return map;
+      }
+      const tokens = await response.json();
+      // 一覧は新しい順なので、最初に見つかったものを最新として使う
+      tokens.forEach(item => {
+        if (!(item.nft_id in map)) {
+          map[item.nft_id] = item.token;
+        }
+      });
+      return map;
     } catch (error) {
-      console.error('アクセストークンマップの保存エラー:', error);
+      console.error('アクセストークン一覧の取得エラー:', error);
+      return map;
     }
   }
 
-  function randomToken() {
+  // サーバーに閲覧URL用トークンを発行してもらう
+  async function issueToken(nftId) {
+    const token = getAuthToken();
+    if (!token) {
+      return null;
+    }
+
     try {
-      const bytes = new Uint8Array(16);
-      crypto.getRandomValues(bytes);
-      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      const response = await fetch("/api/access-tokens", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ nft_id: nftId })
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const data = await response.json();
+      return data.token || null;
     } catch (error) {
-      console.warn('crypto.getRandomValuesが使用できないため、代替方法を使用:', error);
-      return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      console.error('アクセストークンの発行エラー:', error);
+      return null;
     }
   }
 
-  function buildUrl(pid, token) {
-    return `/view?pid=${encodeURIComponent(pid)}&t=${encodeURIComponent(token)}`;
+  function buildUrl(nftId, token) {
+    return `/view?pid=${encodeURIComponent(nftId)}&t=${encodeURIComponent(token)}`;
   }
 
-  function issueUrl(purchaseId) {
-    const map = getAccessMap();
-    const token = randomToken();
-    map[purchaseId] = { token, createdAt: Date.now() };
-    setAccessMap(map);
-    return buildUrl(purchaseId, token);
-  }
-
-  function ensureUrl(purchaseId) {
-    const map = getAccessMap();
-    if (map[purchaseId] && map[purchaseId].token) {
-      return buildUrl(purchaseId, map[purchaseId].token);
+  async function ensureUrl(nftId, accessMap) {
+    if (accessMap[nftId]) {
+      return buildUrl(nftId, accessMap[nftId]);
     }
-    return issueUrl(purchaseId);
+    const token = await issueToken(nftId);
+    if (!token) {
+      return null;
+    }
+    accessMap[nftId] = token;
+    return buildUrl(nftId, token);
   }
 
   function copyToClipboard(text) {
@@ -107,55 +166,69 @@
     }
   }
 
-  function render() {
+  async function render() {
     try {
-      const session = getSession();
-      const items = getPurchases();
       grid.innerHTML = "";
-      
-      if (!session) {
+
+      const items = await fetchPurchases();
+      if (!items) {
         emptyMsg.hidden = false;
         emptyMsg.textContent = "ログインが必要です";
         return;
       }
-      
+
       if (items.length === 0) {
         emptyMsg.hidden = false;
         emptyMsg.textContent = "購入済みの商品がありません。";
         return;
       }
-      
-      emptyMsg.hidden = true;
 
-      items.forEach(nft => {
+      emptyMsg.hidden = true;
+      const accessMap = await fetchAccessMap();
+
+      for (const purchase of items) {
+        const nft = await getNFTDetails(purchase.nft_id);
+        if (!nft) {
+          continue;
+        }
+        const url = await ensureUrl(purchase.nft_id, accessMap);
+
         const card = document.createElement("article");
         card.className = "card";
         card.innerHTML = `
-          <div class="thumb"><img src="${nft.image}" alt="${nft.name}"></div>
+          <div class="thumb"><img src="${nft.image || nft.image_url || ''}" alt="${nft.name}"></div>
           <div class="content">
             <div class="card-title">${nft.name}</div>
             <div class="urlbox">
-              <input class="input" id="url_${nft.id}" readonly value="${ensureUrl(nft.id)}">
+              <input class="input" id="url_${purchase.nft_id}" readonly value="${url || ''}" placeholder="発行できませんでした">
               <div class="row">
                 <button class="btn" type="button" data-action="copy">コピー</button>
                 <button class="btn" type="button" data-action="reissue">URL再発行</button>
-                <a class="btn primary" href="${ensureUrl(nft.id)}" target="_blank">閲覧ページを開く</a>
+                <a class="btn primary" href="${url || '#'}" target="_blank">閲覧ページを開く</a>
               </div>
             </div>
           </div>
         `;
-        
+
         const copyBtn = card.querySelector('[data-action="copy"]');
         const reBtn = card.querySelector('[data-action="reissue"]');
-        const input = card.querySelector('#url_' + nft.id);
-        
+        const input = card.querySelector('#url_' + purchase.nft_id);
+        const openLink = card.querySelector('a.primary');
+
         copyBtn.addEventListener('click', () => copyToClipboard(input.value));
-        reBtn.addEventListener('click', () => {
-          input.value = issueUrl(nft.id);
+        reBtn.addEventListener('click', async () => {
+          const token = await issueToken(purchase.nft_id);
+          if (token) {
+            accessMap[purchase.nft_id] = token;
+            input.value = buildUrl(purchase.nft_id, token);
+            if (openLink) {
+              openLink.href = input.value;
+            }
+          }
         });
-        
+
         grid.appendChild(card);
-      });
+      }
     } catch (error) {
       console.error('レンダリングでエラーが発生しました:', error);
     }
@@ -163,4 +236,3 @@
 
   render();
 })();
-
