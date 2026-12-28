@@ -171,6 +171,51 @@ async function loadTransactionHistory(nftId) {
   }
 }
 
+// 所有権確認を取得
+async function fetchOwnershipVerification(nftId) {
+  try {
+    const token = getAuthToken();
+    const headers = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(`/api/nfts/${nftId}/verify-ownership`, { headers });
+    if (!response.ok) {
+      return null;
+    }
+    return await response.json();
+  } catch (error) {
+    console.error('Error fetching ownership verification:', error);
+    return null;
+  }
+}
+
+// 所有権確認を表示
+async function loadOwnershipVerification(nftId) {
+  const statusEl = document.getElementById('ownershipStatus');
+  if (!statusEl) {
+    return;
+  }
+
+  const result = await fetchOwnershipVerification(nftId);
+  if (!result) {
+    statusEl.textContent = '所有権の確認に失敗しました';
+    return;
+  }
+
+  const messages = {
+    verified: '所有権がブロックチェーンで確認できました',
+    mismatch: 'データベースとブロックチェーンの所有者が一致しません',
+    unverified: 'ブロックチェーンで所有権を確認できませんでした',
+    not_minted: 'まだミントされていません'
+  };
+  let message = messages[result.verification_status] || '所有権を確認できませんでした';
+  if (result.is_owner) {
+    message += '（あなたが所有者です）';
+  }
+  statusEl.textContent = message;
+}
+
 // 初期化
 async function init() {
   const { id } = qs();
@@ -513,6 +558,9 @@ async function init() {
       ownerSection.style.display = 'none';
     }
     
+    // 所有権確認を取得して表示
+    await loadOwnershipVerification(item.id);
+
     // 取引履歴を取得して表示
     await loadTransactionHistory(item.id);
     
