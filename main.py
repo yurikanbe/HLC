@@ -219,22 +219,15 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
     """メインページ"""
-    # ブロックチェーンの基本情報を取得
-    chain_info = {
-        "block_count": len(blockchain.chain.get("blocks", [])),
-        "transaction_pool_count": len(blockchain.transaction_pool.get("transactions", []))
-    }
     return templates.TemplateResponse("index.html", {
-        "request": request,
-        "chain_info": chain_info
+        "request": request
     })
 
 @app.get("/search", response_class=HTMLResponse)
-async def search_page(request: Request, q: str = ""):
+async def search_page(request: Request):
     """検索ページ"""
     return templates.TemplateResponse("search.html", {
-        "request": request,
-        "query": q
+        "request": request
     })
 
 @app.get("/purchases", response_class=HTMLResponse)
@@ -626,39 +619,10 @@ async def get_current_user_info(
     }
 
 @app.get("/product", response_class=HTMLResponse)
-async def product_page(request: Request, id: int = None, db: Session = Depends(get_db)):
+async def product_page(request: Request):
     """商品詳細ページ"""
-    nft_data = None
-    if id:
-        try:
-            nft = db.query(NFTModel).filter(NFTModel.nft_id == id).first()
-            if nft:
-                # アクティブな出品情報を取得
-                listing = db.query(Listing).filter(
-                    Listing.nft_id == nft.nft_id,
-                    Listing.status == "active"
-                ).first()
-                
-                nft_data = {
-                    "id": nft.nft_id,
-                    "name": nft.name,
-                    "description": nft.description,
-                    "image": nft.image_url,
-                    "priceEth": float(listing.price) if listing else 0.0,
-                    "likes": 0,  # お気に入り機能実装時に追加
-                    "creator": nft.creator.username if nft.creator else None,
-                    "owner": nft.owner.username if nft.owner else None,
-                    "category": nft.category,
-                    "created_at": nft.created_at.isoformat() if nft.created_at else None,
-                    "blockchain_hash": nft.blockchain_hash
-                }
-        except Exception as e:
-            print(f"商品データ取得エラー: {e}")
-    
     return templates.TemplateResponse("product.html", {
-        "request": request,
-        "product_id": id,
-        "nft": nft_data
+        "request": request
     })
 
 @app.get("/user/{user_id}", response_class=HTMLResponse)
@@ -669,8 +633,7 @@ async def user_profile_page(request: Request, user_id: int, db: Session = Depend
         raise HTTPException(status_code=404, detail="ユーザーが見つかりません")
     
     return templates.TemplateResponse("user_profile.html", {
-        "request": request,
-        "user_id": user_id
+        "request": request
     })
 
 @app.get("/profile", response_class=HTMLResponse)
@@ -1013,12 +976,10 @@ async def admin_page(request: Request):
     })
 
 @app.get("/view", response_class=HTMLResponse)
-async def view_page(request: Request, pid: str = None, t: str = None):
+async def view_page(request: Request):
     """作品閲覧ページ"""
     return templates.TemplateResponse("view.html", {
-        "request": request,
-        "product_id": pid,
-        "token": t
+        "request": request
     })
 
 # ========== API エンドポイント ==========
